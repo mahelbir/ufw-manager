@@ -7,7 +7,7 @@ services:
     privileged: true
     stdin_open: true
     tty: true
-    restart: "no"
+    restart: unless-stopped
     volumes:
       - ./templates:/usr/local/share/ufw-manager/templates/custom:ro
     command: ["shell"]
