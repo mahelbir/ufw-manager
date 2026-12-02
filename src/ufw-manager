@@ -22,6 +22,8 @@ detect_host_ufw
 # they affect the FORWARD chain (Docker / published-port traffic). When "off",
 # rule commands go to ufw unchanged (INPUT chain). Overridable via env var.
 ROUTE_MODE="${UFW_ROUTE_MODE:-on}"
+SHOULD_ASSUME_YES=false
+IS_DRY_RUN=false
 
 # Template dir. Priority: $UFW_TEMPLATES_DIR > script-relative ./templates
 # (repo / dev checkout) > /usr/local/share/ufw-manager/templates (Docker image
@@ -49,6 +51,9 @@ ufw-manager — host UFW wrapper. Extras on top of normal ufw:
   allow                    interactive wizard
   deny                     interactive wizard
   delete                   interactive wizard
+  delete <n|:port[/proto]>...
+                           delete by rule numbers or port tokens, e.g.
+                           `delete 3 5` or `delete :5432/tcp`
 
   route-mode [on|off|toggle|status]
                            toggle whether rule commands are prefixed with
@@ -62,6 +67,10 @@ ufw-manager — host UFW wrapper. Extras on top of normal ufw:
 
 Anything else is passed through to host ufw as-is (with the route prefix
 injected for rule commands when route-mode is on).
+
+Flags (anywhere in the command):
+  -y, --yes                answer yes to every confirmation
+  --dry-run                show the commands, change nothing
 EOF
 }
 
@@ -69,15 +78,44 @@ run_ufw() {
   "${HOST_UFW[@]}" "$@"
 }
 
+run_ufw_change() {
+  echo "-> ufw $*"
+  [[ "$IS_DRY_RUN" == true ]] && return 0
+  run_ufw "$@"
+}
+
 # Runs a rule command, honoring ROUTE_MODE: prepends `route` when enabled.
 run_rule() {
   if [[ "$ROUTE_MODE" == "on" ]]; then
-    echo "-> ufw route $*"
-    run_ufw route "$@"
+    run_ufw_change route "$@"
   else
-    echo "-> ufw $*"
-    run_ufw "$@"
+    run_ufw_change "$@"
   fi
+}
+
+prompt_read() {
+  local prompt_var="$1" prompt_text="$2"
+  read -r -p "$prompt_text" "${prompt_var?}" && return 0
+  [[ -n "${!prompt_var}" ]] && return 0
+  echo >&2
+  echo "error: no input on stdin; pass the values as arguments, and --yes to confirm" >&2
+  exit 1
+}
+
+prompt_is_confirmed() {
+  local prompt_text="$1" prompt_default="$2" prompt_answer=""
+  if [[ "$IS_DRY_RUN" == true ]]; then
+    echo "dry run: nothing will change."
+    return 0
+  fi
+  if [[ "$SHOULD_ASSUME_YES" == true ]]; then
+    echo "${prompt_text}y (--yes)"
+    return 0
+  fi
+  prompt_read prompt_answer "$prompt_text"
+  [[ "${prompt_answer:-$prompt_default}" == [yY] ]] && return 0
+  echo "cancelled."
+  return 1
 }
 
 cmd_route_mode() {
@@ -112,12 +150,11 @@ cmd_route_mode() {
 wizard_rule() {
   local action="$1"
   local port="${2:-}" ip="${3:-}" proto="${4:-}"
-  local ans
 
   if [[ -n "$port" ]]; then
     echo "Port: $port"
   else
-    read -r -p "Port (e.g. 5432 or 5000:5010): " port
+    prompt_read port "Port (e.g. 5432 or 5000:5010): "
   fi
   if [[ -z "$port" ]]; then
     echo "cancelled: port is required" >&2
@@ -127,14 +164,14 @@ wizard_rule() {
   if [[ -n "$ip" ]]; then
     echo "IP/CIDR: $ip"
   else
-    read -r -p "IP/CIDR (empty = any): " ip
+    prompt_read ip "IP/CIDR (empty = any): "
   fi
   [[ -z "$ip" ]] && ip="any"
 
   if [[ -n "$proto" ]]; then
     echo "Protocol: $proto"
   else
-    read -r -p "Protocol [tcp/udp/both] (default: both): " proto
+    prompt_read proto "Protocol [tcp/udp/both] (default: both): "
     proto="${proto:-both}"
   fi
   case "$proto" in
@@ -162,11 +199,7 @@ wizard_rule() {
     echo "  ufw ${route_word}${action} proto $p from $ip to any port $port"
   done
   echo
-  read -r -p "proceed? [Y/n]: " ans
-  if [[ "$ans" == "n" || "$ans" == "N" ]]; then
-    echo "cancelled."
-    return 0
-  fi
+  prompt_is_confirmed "proceed? [Y/n]: " y || return 0
 
   local failed=0
   for p in "${protos[@]}"; do
@@ -218,16 +251,19 @@ resolve_port_token() {
 }
 
 wizard_delete() {
-  local status
-  status=$(run_ufw status numbered)
+  local status_numbered delete_raw=""
+  status_numbered=$(run_ufw status numbered) || return 1
   echo "current rules:"
-  printf '%s\n' "$status"
+  printf '%s\n' "$status_numbered"
   echo
-  local raw
-  read -r -p "delete (numbers or :port[/proto], e.g. '3 5', ':5432' or ':22/tcp'): " raw
-  raw="${raw//,/ }"
+  prompt_read delete_raw "delete (numbers or :port[/proto], e.g. '3 5', ':5432' or ':22/tcp'): "
+  delete_by_tokens "$status_numbered" "$delete_raw"
+}
+
+delete_by_tokens() {
+  local status_numbered="$1" delete_raw="${2//,/ }"
   # shellcheck disable=SC2206
-  local tokens=($raw)
+  local tokens=($delete_raw)
 
   if (( ${#tokens[@]} == 0 )); then
     echo "error: at least one target required" >&2
@@ -237,7 +273,7 @@ wizard_delete() {
   local nums=() tok matched m
   for tok in "${tokens[@]}"; do
     if [[ "$tok" == :* ]]; then
-      if ! matched=$(resolve_port_token "$tok" "$status"); then
+      if ! matched=$(resolve_port_token "$tok" "$status_numbered"); then
         return 1
       fi
       if [[ -z "$matched" ]]; then
@@ -269,17 +305,14 @@ wizard_delete() {
   local n
 
   echo "rules to delete (high to low): ${ordered[*]}"
-  local ans
-  read -r -p "proceed? [y/N]: " ans
-  if [[ "$ans" != "y" && "$ans" != "Y" ]]; then
-    echo "cancelled."
-    return 0
-  fi
+  for n in "${ordered[@]}"; do
+    grep -E "^\[ *$n\] " <<< "$status_numbered" || echo "[$n] (not in the current rule list)"
+  done
+  prompt_is_confirmed "proceed? [y/N]: " n || return 0
 
   local failed=0
   for n in "${ordered[@]}"; do
-    echo "-> ufw delete $n"
-    if ! echo "y" | run_ufw delete "$n"; then
+    if ! run_ufw_change --force delete "$n"; then
       echo "error: failed to delete #$n" >&2
       failed=1
     fi
@@ -413,6 +446,18 @@ template_run() {
 }
 
 dispatch() {
+  local dispatch_args=() dispatch_arg
+  SHOULD_ASSUME_YES=false
+  IS_DRY_RUN=false
+  for dispatch_arg in "$@"; do
+    case "$dispatch_arg" in
+      -y|--yes) SHOULD_ASSUME_YES=true ;;
+      --dry-run) IS_DRY_RUN=true ;;
+      *) dispatch_args+=("$dispatch_arg") ;;
+    esac
+  done
+  set -- ${dispatch_args[@]+"${dispatch_args[@]}"}
+
   local sub="${1:-shell}"
   shift || true
   case "$sub" in
@@ -426,9 +471,10 @@ dispatch() {
     delete|del)
       if (( $# == 0 )); then
         wizard_delete
-      elif (( $# == 1 )) && [[ "$1" =~ ^[0-9]+$ ]]; then
-        echo "-> ufw delete $1"
-        run_ufw delete "$1"
+      elif [[ "${1%%,*}" =~ ^[0-9]+$ || "$1" == :* ]]; then
+        local status_numbered
+        status_numbered=$(run_ufw status numbered) || return 1
+        delete_by_tokens "$status_numbered" "$*"
       else
         run_rule delete "$@"
       fi
@@ -453,7 +499,13 @@ dispatch() {
       tfile=$(template_find "$sub") || tfile_rc=$?
       case "$tfile_rc" in
         0) template_run "$tfile" "$@" ;;
-        1) run_ufw "$sub" "$@" ;;
+        1)
+          if [[ "$IS_DRY_RUN" == true ]]; then
+            run_ufw --dry-run "$sub" "$@"
+          else
+            run_ufw "$sub" "$@"
+          fi
+          ;;
         *) return 1 ;;
       esac
       ;;
