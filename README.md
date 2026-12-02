@@ -107,6 +107,9 @@ ufw pg                 # allow:5432:$1:tcp → prompts for IP
 ufw pg 1.2.3.4         # same, IP from argv
 ```
 
+Templates must be owned by root and writable by no one else, because their
+`$N=` lines run as root. The script refuses any other template.
+
 See [TEMPLATES.md](TEMPLATES.md) for the full file format, placeholder
 resolution order, and more examples.
 

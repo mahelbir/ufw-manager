@@ -287,19 +287,47 @@ wizard_delete() {
   return $failed
 }
 
+template_path_is_trusted() {
+  [[ -n "$(find "$1" -maxdepth 0 \( -user 0 -o -user "$EUID" \) ! -perm -020 ! -perm -002 2>/dev/null)" ]]
+}
+
+template_chain_is_trusted() {
+  local path="$1" root="$2"
+  while template_path_is_trusted "$path"; do
+    [[ "$path" == "$root" ]] && return 0
+    [[ "$path" == / ]] && return 1
+    path="$(dirname "$path")"
+  done
+  return 1
+}
+
+template_is_trusted() {
+  local file="$1" root file_real file_dir
+  root="$(cd "$TEMPLATES_DIR" && pwd -P)" || return 1
+  file_real="$(readlink -f "$file")" || return 1
+  file_dir="$(cd "$(dirname "$file")" && pwd -P)" || return 1
+  [[ "$file_real" == "$root"/* && "$file_dir/" == "$root"/* ]] || return 1
+  template_chain_is_trusted "$file_real" "$root" && template_chain_is_trusted "$file_dir" "$root"
+}
+
 # Finds a template by bare name (no .tpl suffix). Searches custom/ before
 # default/ and walks each tree up to 10 levels deep. Prints the first hit on
-# stdout and returns 0; returns 1 if nothing matched.
+# stdout and returns 0; returns 1 if nothing matched and 2 if the hit fails
+# the ownership check.
 template_find() {
   local name="$1" base sub hit
   for sub in custom default; do
     base="$TEMPLATES_DIR/$sub"
     [[ -d "$base" ]] || continue
-    hit=$(find -L "$base" -maxdepth 10 -type f -name "${name}.tpl" 2>/dev/null | head -n 1 || true)
-    if [[ -n "$hit" ]]; then
+    while IFS= read -r hit; do
+      [[ -f "$hit" ]] || continue
+      if ! template_is_trusted "$hit"; then
+        echo "error: refusing template '$hit': it must resolve inside '$TEMPLATES_DIR', and it and its folders must be owned by root and writable by no one else" >&2
+        return 2
+      fi
       printf '%s\n' "$hit"
       return 0
-    fi
+    done < <(find "$base" -maxdepth 10 \( -type f -o -type l \) -name "${name}.tpl" 2>/dev/null)
   done
   return 1
 }
@@ -421,12 +449,13 @@ dispatch() {
       usage
       ;;
     *)
-      local tfile
-      if tfile=$(template_find "$sub"); then
-        template_run "$tfile" "$@"
-      else
-        run_ufw "$sub" "$@"
-      fi
+      local tfile tfile_rc=0
+      tfile=$(template_find "$sub") || tfile_rc=$?
+      case "$tfile_rc" in
+        0) template_run "$tfile" "$@" ;;
+        1) run_ufw "$sub" "$@" ;;
+        *) return 1 ;;
+      esac
       ;;
   esac
 }

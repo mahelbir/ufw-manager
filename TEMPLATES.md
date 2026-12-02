@@ -74,7 +74,8 @@ $UFW_TEMPLATES_DIR/
 ```
 
 Both trees are searched up to 10 levels deep, so you can group templates in
-subfolders (`custom/databases/my-tpl.tpl`).
+subfolders (`custom/databases/my-tpl.tpl`). Symlinked folders are not
+followed.
 
 **`custom/` always wins.** If a file with the same bare name exists in both
 trees, the one under `custom/` is used, so you can override any shipped
@@ -87,9 +88,22 @@ of copying it:
 ln -s postgresql.tpl pg.tpl
 ```
 
-Use a relative target inside the same tree. In Docker, an absolute host path
-does not exist inside the container, so the link breaks. A broken link is
-skipped, as if the file were not there.
+Use a relative target inside the templates root. A link that resolves
+outside it is refused. A broken link is skipped, as if the file were not
+there. In Docker, an absolute host path does not exist inside the container,
+so such a link breaks.
+
+**Templates must be root-owned.** `$N=` lines run as root, and in Docker the
+container has full access to the host. A custom template can also shadow a
+ufw subcommand: `custom/status.tpl` runs on `ufw status`. The script refuses
+a template, and stops, unless the file and every folder up to the templates
+root are owned by root (or by the user running the script) and writable by
+no one else. To fix a refused tree:
+
+```bash
+sudo chown -R root:root templates
+sudo chmod -R go-w templates
+```
 
 `UFW_TEMPLATES_DIR` resolution:
 
@@ -116,18 +130,20 @@ next `ufw` call, with no restart. Remove it and it's gone. The
 directory can be empty or absent; a missing `custom/` just means "no user
 templates".
 
-## Standalone (non-Docker)
+## Standalone
 
-When running from a git checkout the script auto-detects `src/templates/`
-relative to itself, so `./src/ufw-manager pg` works out of the box. For a
-system install, either:
+From a git checkout, the script auto-detects `src/templates/` relative to
+itself. Run as the checkout's owner, `./src/ufw-manager pg` works as is.
+Under `sudo`, the checkout's templates must be root-owned, or the script
+refuses them. For a system install, either:
 
 - Install templates under `/usr/local/share/ufw-manager/templates/default/`
   (and optionally `custom/`) next to the binary, or
-- Point the script at a directory you own:
+- Point the script at another root-owned directory:
 
   ```bash
-  export UFW_TEMPLATES_DIR=$HOME/.config/ufw-manager/templates
+  sudo mkdir -p /etc/ufw-manager/templates/custom
+  export UFW_TEMPLATES_DIR=/etc/ufw-manager/templates
   sudo -E ufw-manager pg
   ```
 
