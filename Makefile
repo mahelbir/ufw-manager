@@ -1,4 +1,3 @@
-IMAGE=mahelbir/ufw-manager
 VERSION=2.1.1
 
 BUMP := $(word 2,$(MAKECMDGOALS))
@@ -6,14 +5,6 @@ BUMP := $(word 2,$(MAKECMDGOALS))
 dev:
 	make test
 	docker compose -f docker-compose.dev.yaml up -d --build --force-recreate
-
-
-push:
-	docker buildx build \
-	  --platform linux/amd64,linux/arm64,linux/arm/v7,linux/arm/v6,linux/386 \
-	  -t $(IMAGE):$(VERSION) \
-	  -t $(IMAGE):latest \
-	  --push .
 
 
 test:
@@ -42,10 +33,10 @@ version:
 	sed -i.bak "s/^VERSION=.*/VERSION=$$new/" Makefile && rm -f Makefile.bak; \
 	git add Makefile; \
 	git commit -m "$$new"; \
-	git tag "v$$new"; \
-	echo "bumped $(VERSION) -> $$new; tagged v$$new (next: make push && git push --follow-tags)"
+	git tag -a "v$$new" -m "$$new"; \
+	echo "bumped $(VERSION) -> $$new; tagged v$$new (next: git push --follow-tags)"
 
 patch minor major:
 	@:
 
-.PHONY: dev push test version patch minor major
+.PHONY: dev test version patch minor major

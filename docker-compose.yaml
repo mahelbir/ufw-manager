@@ -1,6 +1,6 @@
 services:
   ufw-manager:
-    image: mahelbir/ufw-manager:latest
+    image: ghcr.io/mahelbir/ufw-manager:latest
     container_name: ufw-manager
     pid: host
     network_mode: host
