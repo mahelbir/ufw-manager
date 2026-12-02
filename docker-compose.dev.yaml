@@ -11,3 +11,9 @@ services:
     volumes:
       - ./templates:/usr/local/share/ufw-manager/templates/custom:ro
     command: ["shell"]
+    healthcheck:
+      test: ["CMD-SHELL", "ufw list > /dev/null"]
+      interval: 1m
+      timeout: 10s
+      retries: 3
+      start_period: 10s
