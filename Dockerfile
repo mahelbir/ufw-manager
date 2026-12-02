@@ -3,9 +3,10 @@ FROM alpine:3.20
 RUN apk add --no-cache bash util-linux
 
 COPY src/ufw-manager /usr/local/bin/ufw
-RUN chmod +x /usr/local/bin/ufw
+RUN chmod 755 /usr/local/bin/ufw
 
 COPY src/templates/default /usr/local/share/ufw-manager/templates/default
+RUN chmod -R go-w /usr/local/share/ufw-manager/templates
 
 RUN printf '%s\n' \
 'if [ -t 1 ] && [ -z "${UFW_BANNER_SHOWN:-}" ]; then' \
