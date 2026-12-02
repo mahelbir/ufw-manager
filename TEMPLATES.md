@@ -2,7 +2,7 @@
 
 `ufw-manager` ships a small template engine so you can turn `ufw postgresql`, `ufw http`, `ufw ssh` etc. into one-liners that open the rule wizard with everything except
 your IP pre-filled. Templates are plain text files with a `.tpl` extension,
-discovered at runtime — no rebuild needed to add new ones.
+discovered at runtime, so adding one needs no rebuild.
 
 ## File format
 
@@ -14,10 +14,10 @@ $N=<shell command>
 # free-form comment
 ```
 
-- **`action`** — one of `allow`, `deny`, `reject`, `limit`.
-- **`port`** — a single port (`5432`) or a range (`5000:5010`).
-- **`ip`** — a CIDR (`10.0.0.0/24`), a single address, or `any`.
-- **`proto`** — `tcp`, `udp`, or `both` (expands into two rules).
+- **`action`**: one of `allow`, `deny`, `reject`, `limit`.
+- **`port`**: a single port (`5432`) or a range (`5000:5010`).
+- **`ip`**: a CIDR (`10.0.0.0/24`), a single address, or `any`.
+- **`proto`**: `tcp`, `udp`, or `both` (expands into two rules).
 - **Any field** may be written as `$1`, `$2`, … to defer it to a placeholder.
 - **`$N=<shell>`** lines give that placeholder a fallback value; the command
   runs through `bash -c` and its stdout (trimmed) becomes the value.
@@ -30,13 +30,13 @@ ignored.
 When a field is `$N`, `ufw-manager` resolves it in this order and stops at the
 first non-empty result:
 
-1. **Positional arg** — `ufw pg 1.2.3.4` → `$1 = 1.2.3.4`.
-2. **`$N=` shell output** — if the template has `$1=curl -s ifconfig.me`, run
+1. **Positional arg**: `ufw pg 1.2.3.4` → `$1 = 1.2.3.4`.
+2. **`$N=` shell output**: if the template has `$1=curl -s ifconfig.me`, run
    that command and use its output.
-3. **Interactive prompt** — fall through to the wizard, which asks for the
+3. **Interactive prompt**: fall through to the wizard, which asks for the
    field the normal way.
 
-Either way the wizard still prints a preview of the resulting `ufw` command
+In every case the wizard still prints a preview of the resulting `ufw` command
 and waits for confirmation before touching the firewall.
 
 ## Usage
@@ -45,11 +45,11 @@ and waits for confirmation before touching the firewall.
 ufw pg                 # prompts for IP
 ufw pg 1.2.3.4         # fills IP from argv
 ufw mysql 10.0.0.0/24  # CIDR works
-ufw ssh 1.2.3.4    # ssh template → allow:22:$1:tcp
+ufw ssh 1.2.3.4        # ssh template → allow:22:$1:tcp
 ```
 
-Any unknown subcommand is tried as a template first; if no matching `.tpl`
-exists, the argument is passed through to host `ufw` unchanged.
+An unknown subcommand is tried as a template first. If no matching `.tpl`
+exists, the command goes to host `ufw` unchanged.
 
 ## Built-in templates
 
@@ -73,12 +73,23 @@ $UFW_TEMPLATES_DIR/
 └── custom/    # your templates (volume mount or local edits)
 ```
 
-Both trees are walked recursively up to **10 levels deep**, so you can group
-templates however you like (`custom/databases/my-tpl.tpl`, etc.).
+Both trees are searched up to 10 levels deep, so you can group templates in
+subfolders (`custom/databases/my-tpl.tpl`).
 
 **`custom/` always wins.** If a file with the same bare name exists in both
 trees, the one under `custom/` is used, so you can override any shipped
 default without editing the image. Only the first match is used.
+
+**Aliases are symlinks.** To give a template a second name, link it instead
+of copying it:
+
+```bash
+ln -s postgresql.tpl pg.tpl
+```
+
+Use a relative target inside the same tree. In Docker, an absolute host path
+does not exist inside the container, so the link breaks. A broken link is
+skipped, as if the file were not there.
 
 `UFW_TEMPLATES_DIR` resolution:
 
@@ -101,7 +112,7 @@ volumes:
 ```
 
 Drop a `.tpl` file into `./templates/` on the host and it's picked up on the
-next `ufw` invocation — no restart needed. Remove it and it's gone. The
+next `ufw` call, with no restart. Remove it and it's gone. The
 directory can be empty or absent; a missing `custom/` just means "no user
 templates".
 
@@ -120,9 +131,9 @@ system install, either:
   sudo -E ufw-manager pg
   ```
 
-Note that `sudo` strips most environment variables by default — use `sudo -E`
-or add `Defaults env_keep += "UFW_TEMPLATES_DIR"` to `/etc/sudoers` if you set
-the env var globally.
+`sudo` strips most environment variables by default. Use `sudo -E`, or add
+`Defaults env_keep += "UFW_TEMPLATES_DIR"` to `/etc/sudoers` if you set the
+env var globally.
 
 ## Examples
 

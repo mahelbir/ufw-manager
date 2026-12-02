@@ -295,7 +295,7 @@ template_find() {
   for sub in custom default; do
     base="$TEMPLATES_DIR/$sub"
     [[ -d "$base" ]] || continue
-    hit=$(find "$base" -maxdepth 10 -type f -name "${name}.tpl" 2>/dev/null | head -n 1 || true)
+    hit=$(find -L "$base" -maxdepth 10 -type f -name "${name}.tpl" 2>/dev/null | head -n 1 || true)
     if [[ -n "$hit" ]]; then
       printf '%s\n' "$hit"
       return 0
