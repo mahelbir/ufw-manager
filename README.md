@@ -1,6 +1,7 @@
 # ufw-manager
 
 [![docker image ver.](https://img.shields.io/github/v/release/mahelbir/ufw-manager?label=docker%20image%20ver.)](https://github.com/mahelbir/ufw-manager/pkgs/container/ufw-manager)
+[![GitHub License](https://img.shields.io/github/license/mahelbir/ufw-manager)](https://github.com/mahelbir/ufw-manager/blob/HEAD/LICENSE)
 
 An ergonomic UFW wrapper for servers running Docker behind
 [ufw-docker](https://github.com/chaifeng/ufw-docker)
@@ -216,7 +217,3 @@ sudo install -m 755 src/ufw-manager /usr/local/bin/ufw-manager
 
 If this project helps you, please consider giving it a [Star ⭐️](https://github.com/mahelbir/ufw-manager) on GitHub.
 This will encourage us to continue developing and maintaining this project.
-
-## License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
